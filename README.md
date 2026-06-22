@@ -1,17 +1,14 @@
 # jiggle
 
-A tiny macOS mouse jiggler. Moves the cursor 1px and back every `INTERVAL` seconds to keep the machine awake.
+Keep your Mac awake. Holds an IOKit power assertion (the same mechanism Apple's
+`caffeinate` uses) so the machine won't idle-sleep, until you stop it.
 
 ## Requirements
 
-- macOS (uses Quartz CoreGraphics)
-- Python 3 with `pyobjc-framework-Quartz`
+- macOS
+- Python 3 (system `python3` is fine; no third-party packages)
 
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-pip install pyobjc-framework-Quartz
-```
+It calls the IOKit framework directly via `ctypes`, so there's nothing to install.
 
 ## Usage
 
@@ -19,4 +16,16 @@ pip install pyobjc-framework-Quartz
 python3 jiggle.py
 ```
 
-Adjust `INTERVAL` at the top of the script to change the cadence. Ctrl-C to stop.
+Holds the assertion until Ctrl-C, then releases it cleanly.
+
+By default it blocks display sleep (which keeps the system awake too). To let the
+screen turn off but keep the system running, change `ASSERTION_TYPE` near the top
+of the script to `"PreventUserIdleSystemSleep"`.
+
+## Verify it's working
+
+```sh
+pmset -g assertions | grep jiggle
+```
+
+You'll see the named assertion while the script runs, and it disappears once you stop it.

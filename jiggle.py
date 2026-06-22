@@ -1,36 +1,67 @@
 #!/usr/bin/env python3
-"""Tiny mouse jiggler. Moves the cursor 1px and back every INTERVAL seconds."""
-import time
-from Quartz.CoreGraphics import (
-    CGEventCreateMouseEvent,
-    CGEventPost,
-    CGEventGetLocation,
-    CGEventCreate,
-    kCGEventMouseMoved,
-    kCGMouseButtonLeft,
-    kCGHIDEventTap,
-)
+"""Keep this Mac awake by holding an IOKit power assertion.
 
-INTERVAL = 60  # seconds between jiggles
+Same mechanism as Apple's `caffeinate`: register an IOPMAssertion with the
+system power manager so it won't idle-sleep. The assertion is held until the
+process exits (Ctrl-C), then released. No third-party dependencies; this calls
+the IOKit framework directly via ctypes.
+"""
+import ctypes
+import ctypes.util
+import signal
 
-def current_pos():
-    return CGEventGetLocation(CGEventCreate(None))
+# Block display sleep (keeps the system awake too). Swap for
+# "PreventUserIdleSystemSleep" to let the screen turn off but keep the system up.
+ASSERTION_TYPE = "PreventUserIdleDisplaySleep"
+ASSERTION_NAME = "jiggle keeping Mac awake"
 
-def move_to(point):
-    evt = CGEventCreateMouseEvent(None, kCGEventMouseMoved, point, kCGMouseButtonLeft)
-    CGEventPost(kCGHIDEventTap, evt)
+kIOReturnSuccess = 0
+kIOPMAssertionLevelOn = 255
 
-def jiggle():
-    p = current_pos()
-    move_to((p.x + 1, p.y))
-    time.sleep(0.05)
-    move_to((p.x, p.y))
+# --- bind the C frameworks we need -----------------------------------------
+iokit = ctypes.cdll.LoadLibrary(ctypes.util.find_library("IOKit"))
+cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
+
+cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+# IOReturn IOPMAssertionCreateWithName(CFStringRef type, IOPMAssertionLevel,
+#                                      CFStringRef name, IOPMAssertionID *out)
+iokit.IOPMAssertionCreateWithName.restype = ctypes.c_int
+iokit.IOPMAssertionCreateWithName.argtypes = [
+    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)
+]
+iokit.IOPMAssertionRelease.restype = ctypes.c_int
+iokit.IOPMAssertionRelease.argtypes = [ctypes.c_uint32]
+
+kCFStringEncodingUTF8 = 0x08000100
+
+def _cfstr(s):
+    return cf.CFStringCreateWithCString(None, s.encode("utf-8"), kCFStringEncodingUTF8)
+
+def main():
+    cf_type = _cfstr(ASSERTION_TYPE)
+    cf_name = _cfstr(ASSERTION_NAME)
+    assertion_id = ctypes.c_uint32(0)
+    try:
+        result = iokit.IOPMAssertionCreateWithName(
+            cf_type, kIOPMAssertionLevelOn, cf_name, ctypes.byref(assertion_id)
+        )
+    finally:
+        cf.CFRelease(cf_type)
+        cf.CFRelease(cf_name)
+
+    if result != kIOReturnSuccess:
+        raise SystemExit(f"Failed to create power assertion (IOReturn {result})")
+
+    print("Holding power assertion. Ctrl-C to stop.")
+    try:
+        signal.pause()  # sleep forever until a signal arrives
+    except KeyboardInterrupt:
+        print("\nReleasing.")
+    finally:
+        iokit.IOPMAssertionRelease(assertion_id)
 
 if __name__ == "__main__":
-    print(f"Jiggling every {INTERVAL}s. Ctrl-C to stop.")
-    try:
-        while True:
-            jiggle()
-            time.sleep(INTERVAL)
-    except KeyboardInterrupt:
-        print("\nStopped.")
+    main()
