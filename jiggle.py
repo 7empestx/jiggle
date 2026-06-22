@@ -1,4 +1,4 @@
-#!/Users/gstarkman/.jiggle-venv/bin/python3
+#!/usr/bin/env python3
 """Tiny mouse jiggler. Moves the cursor 1px and back every INTERVAL seconds."""
 import time
 from Quartz.CoreGraphics import (
